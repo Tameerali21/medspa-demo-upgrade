@@ -149,7 +149,7 @@
 
   /* conversation state */
   var S = {
-    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | eventquiz | memberquiz | budgetquiz
+    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | eventquiz | memberquiz | budgetquiz | skinquiz
     step: 0,
     booking: {},
     ah: {},
@@ -158,6 +158,7 @@
     eventquiz: {},
     memberquiz: {},
     budgetquiz: {},
+    skinquiz: {},
     lastTopic: null
   };
 
@@ -378,7 +379,8 @@
       { label: '&#128203; 60-sec consult-prep quiz', value: 'prep quiz' },
       { label: '🎉 60-sec event-ready quiz', value: 'event quiz' },
       { label: '💎 60-sec membership quiz', value: 'membership quiz' },
-      { label: '💰 60-sec budget quiz', value: 'budget quiz' }
+      { label: '💰 60-sec budget quiz', value: 'budget quiz' },
+      { label: '🧴 60-sec skin-type quiz', value: 'skin quiz' }
     ];
   }
 
@@ -919,6 +921,77 @@
     ]);
   }
 
+  /* ---------- 60-sec skin-type quiz (fleet seventh-quiz port, 2026-11-19) ----------
+     HONESTY (hard rule): Ava NEVER invents prices, results, before/afters,
+     availability, or guarantees — the quiz promises a personalized skin plan
+     matched to the visitor's OWN stated skin type + goal, with an exact
+     written quote AT THE VISIT, never fabricated specifics. The skin types
+     and goals are the visitor's answer choices, not a diagnosis by Ava. */
+  var SKIN_TYPES = ['Oily', 'Dry', 'Combination', 'Sensitive'];
+  var SKIN_GOALS = ['Clear breakouts', 'Deep hydration', 'Even tone & glow', 'Smooth fine lines'];
+
+  function startSkinQuiz() {
+    S.mode = 'skinquiz'; S.step = 0; S.skinquiz = {};
+    return say('<b>🧴 The 60-second skin-type quiz!</b><br><br>' +
+      'Two quick questions and I&rsquo;ll build your <b>skin-type profile</b> &mdash; then I&rsquo;ll put together a <b>personalized skin plan matched to your skin type and goal</b>. At your visit, you&rsquo;ll get the <b>exact written quote</b> &mdash; no guesswork, no pressure.<br><br>' +
+      '<b>First: what&rsquo;s your skin type?</b>',
+      SKIN_TYPES.map(function (c) { return { label: c }; }));
+  }
+
+  function skinQuizStep(text) {
+    var t = text.trim();
+    if (S.step === 0) {
+      S.skinquiz.skintype = canonChoice(t, SKIN_TYPES); S.step = 1;
+      return say('Got it &mdash; <b>' + escapeHtml(S.skinquiz.skintype) + '</b>. 🧴<br><br><b>What&rsquo;s your main skin goal?</b>',
+        SKIN_GOALS.map(function (x) { return { label: x }; }));
+    }
+    if (S.step === 1) {
+      S.skinquiz.goal = canonChoice(t, SKIN_GOALS); S.step = 2;
+      return say('Noted &mdash; <b>' + escapeHtml(S.skinquiz.goal) + '</b> it is. 🧴<br><br><b>What&rsquo;s your name</b> for the skin-type profile?');
+    }
+    if (S.step === 2) {
+      if (t.length < 2 || t.length > 40) {
+        return say('And your <b>name</b> for the skin-type profile?');
+      }
+      S.skinquiz.name = t; S.step = 3;
+      return say('Thanks, ' + escapeHtml(cap(t.split(' ')[0])) + '! And the best <b>number</b> to send your skin plan to?');
+    }
+    if (S.step === 3) {
+      var digits = t.replace(/\D/g, '');
+      if (digits.length < 7) {
+        return say('Hmm, that doesn\'t look like a complete number &mdash; mind double-checking it? <i>(digits only is fine)</i>');
+      }
+      S.skinquiz.phone = t;
+      return finishSkinQuiz();
+    }
+  }
+
+  function finishSkinQuiz() {
+    var q = S.skinquiz;
+    saveLead({
+      name: q.name,
+      phone: q.phone,
+      topic: 'Skin-type quiz — qualified lead',
+      details: 'Skin ' + q.skintype + ' · Goal ' + q.goal,
+      source: 'skin quiz'
+    });
+    S.mode = 'idle'; S.step = 0; S.skinquiz = {};
+    return sayMany([
+      { html: '<b>&#9989; Quiz complete!</b> 🧴<br><br>Here&rsquo;s your skin-type profile:' },
+      {
+        dash: [
+          ['Skin type', q.skintype],
+          ['Goal', q.goal]
+        ]
+      },
+      {
+        html: 'I&rsquo;ll put together a <b>personalized skin plan matched to your skin type and goal</b> and send it to your number &mdash; and <b>at your visit</b>, you&rsquo;ll get the <b>exact written quote</b> before anything is booked. ' +
+          'That&rsquo;s the whole point &mdash; <b>every visitor becomes a consultation</b>, not a missed customer. Anything else I can help with?',
+        chips: defaultChips()
+      }
+    ]);
+  }
+
   /* ---------- main router ---------- */
   function route(text) {
     var t = text.toLowerCase().trim();
@@ -930,6 +1003,7 @@
     if (S.mode === 'eventquiz') return eventQuizStep(text);
     if (S.mode === 'memberquiz') return membershipQuizStep(text);
     if (S.mode === 'budgetquiz') return budgetQuizStep(text);
+    if (S.mode === 'skinquiz') return skinQuizStep(text);
     if (S.mode === 'review' && S.step === 1) return reviewStep(text);
 
     if (has(t, 'book', 'appoint', 'schedul')) return startBooking();
@@ -970,11 +1044,26 @@
        branch keyword starts with 'budg', so bare 'budget' still falls through
        to the graceful fallback, exactly as before; only the exact phrase
        'budget quiz' lands here. */
+    /* 60-sec skin-type quiz: trigger FIRST, before the budget-quiz,
+       membership-quiz, event-quiz, prep-quiz AND glow-quiz triggers — the chip
+       value 'skin quiz' contains 'quiz', so the glow quiz's word-start 'quiz'
+       match would otherwise hijack it (the real-estate 'buy'/'buyer' bug
+       class, 2026-10-20). ROUTER AUDIT 2026-11-19: NO existing router keyword
+       matches bare 'skin' — the skin-info branch keywords ('facial', 'peel',
+       'microneedling', 'acne scar', 'dark spot', 'glow') share no substring
+       with it, the booking reason check has no 'skin', and the glow quiz's
+       own chip labels ('Dull, tired skin') are not router keywords — so bare
+       'skin', 'skin type', 'oily skin', 'dry skin' and 'my skin is oily'
+       still fall through to the graceful fallback, exactly as before; only
+       the exact phrase 'skin quiz' lands here. NOTE: 'skin quiz' was REMOVED
+       from the glow-quiz trigger below — it was a glow alias until 2026-11-19
+       and would now be dead code behind this trigger. */
+    if (has(t, 'skin quiz')) return startSkinQuiz();
     if (has(t, 'budget quiz')) return startBudgetQuiz();
     if (has(t, 'membership quiz', 'member quiz')) return startMembershipQuiz();
     if (has(t, 'event quiz', 'event-ready quiz', 'event ready quiz')) return startEventQuiz();
     if (has(t, 'prep quiz', 'consult prep quiz', 'consultation prep quiz')) return startPrepQuiz();
-    if (has(t, 'quiz', 'glow quiz', 'skin quiz', 'find my treatment', 'treatment match', 'match quiz')) return startQuiz();
+    if (has(t, 'quiz', 'glow quiz', 'find my treatment', 'treatment match', 'match quiz')) return startQuiz();
     if (has(t, 'botox', 'dysport', 'wrinkle', 'forehead lines', 'crow')) return say(botoxHtml(), [{ label: '&#128197; Book a consultation' }]);
     if (has(t, 'lip filler', 'lip', 'filler', 'juvederm', 'cheek filler', 'under-eye', 'under eye')) return say(fillerHtml(), [{ label: '&#128197; Book a consultation' }]);
     if (has(t, 'laser', 'hair removal')) return say(laserHtml(), [{ label: '&#128197; Book a consultation' }]);
