@@ -149,7 +149,7 @@
 
   /* conversation state */
   var S = {
-    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | eventquiz | memberquiz | budgetquiz | skinquiz
+    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | eventquiz | memberquiz | budgetquiz | skinquiz | hydrationquiz
     step: 0,
     booking: {},
     ah: {},
@@ -159,6 +159,7 @@
     memberquiz: {},
     budgetquiz: {},
     skinquiz: {},
+    hydrationquiz: {},
     lastTopic: null
   };
 
@@ -380,7 +381,8 @@
       { label: '🎉 60-sec event-ready quiz', value: 'event quiz' },
       { label: '💎 60-sec membership quiz', value: 'membership quiz' },
       { label: '💰 60-sec budget quiz', value: 'budget quiz' },
-      { label: '🧴 60-sec skin-type quiz', value: 'skin quiz' }
+      { label: '🧴 60-sec skin-type quiz', value: 'skin quiz' },
+      { label: '💧 60-sec hydration quiz', value: 'hydration quiz' }
     ];
   }
 
@@ -992,6 +994,78 @@
     ]);
   }
 
+  /* ---------- 60-sec hydration quiz (fleet eighth-quiz port, 2026-12-03) ----------
+     HONESTY (hard rule): Ava NEVER invents prices, results, before/afters,
+     outcomes, availability, guarantees, or slots held — the quiz promises a
+     personalized hydration plan matched to the visitor's OWN stated hydration
+     level + boost, plus what to expect at the free consultation, with an exact
+     written quote AT THE VISIT, never fabricated specifics. The hydration
+     levels and boosts are the visitor's answer choices, not a diagnosis by Ava. */
+  var HYDRATION_LEVELS = ['Dry & tight', 'Oily yet dehydrated', 'Dull & tired', 'Comfortable & balanced'];
+  var HYDRATION_BOOSTS = ['HydraFacial', 'IV hydration drip', 'Daily skincare routine', 'Not sure yet'];
+
+  function startHydrationQuiz() {
+    S.mode = 'hydrationquiz'; S.step = 0; S.hydrationquiz = {};
+    return say('<b>💧 The 60-second hydration quiz!</b><br><br>' +
+      'Two quick questions and I&rsquo;ll build your <b>hydration profile</b> &mdash; then I&rsquo;ll put together a <b>personalized hydration plan matched to your skin&rsquo;s hydration level and goal</b>. At your visit, you&rsquo;ll get the <b>exact written quote</b> &mdash; no guesswork, no pressure.<br><br>' +
+      '<b>First: how does your skin feel most days?</b>',
+      HYDRATION_LEVELS.map(function (c) { return { label: c }; }));
+  }
+
+  function hydrationQuizStep(text) {
+    var t = text.trim();
+    if (S.step === 0) {
+      S.hydrationquiz.level = canonChoice(t, HYDRATION_LEVELS); S.step = 1;
+      return say('Got it &mdash; <b>' + escapeHtml(S.hydrationquiz.level) + '</b>. 💧<br><br><b>What would boost your hydration most?</b>',
+        HYDRATION_BOOSTS.map(function (x) { return { label: x }; }));
+    }
+    if (S.step === 1) {
+      S.hydrationquiz.boost = canonChoice(t, HYDRATION_BOOSTS); S.step = 2;
+      return say('Noted &mdash; <b>' + escapeHtml(S.hydrationquiz.boost) + '</b> it is. 💧<br><br><b>What&rsquo;s your name</b> for the hydration profile?');
+    }
+    if (S.step === 2) {
+      if (t.length < 2 || t.length > 40) {
+        return say('And your <b>name</b> for the hydration profile?');
+      }
+      S.hydrationquiz.name = t; S.step = 3;
+      return say('Thanks, ' + escapeHtml(cap(t.split(' ')[0])) + '! And the best <b>number</b> to send your hydration plan to?');
+    }
+    if (S.step === 3) {
+      var digits = t.replace(/\D/g, '');
+      if (digits.length < 7) {
+        return say('Hmm, that doesn\'t look like a complete number &mdash; mind double-checking it? <i>(digits only is fine)</i>');
+      }
+      S.hydrationquiz.phone = t;
+      return finishHydrationQuiz();
+    }
+  }
+
+  function finishHydrationQuiz() {
+    var q = S.hydrationquiz;
+    saveLead({
+      name: q.name,
+      phone: q.phone,
+      topic: 'Hydration quiz — qualified lead',
+      details: 'Hydration ' + q.level + ' · Boost ' + q.boost,
+      source: 'hydration quiz'
+    });
+    S.mode = 'idle'; S.step = 0; S.hydrationquiz = {};
+    return sayMany([
+      { html: '<b>&#9989; Quiz complete!</b> 💧<br><br>Here&rsquo;s your hydration profile:' },
+      {
+        dash: [
+          ['Hydration level', q.level],
+          ['Boost', q.boost]
+        ]
+      },
+      {
+        html: 'I&rsquo;ll put together a <b>personalized hydration plan matched to your skin&rsquo;s hydration level and goal</b> and send it to your number &mdash; and at your <b>free consultation</b>, the specialist will talk you through what to expect, then give you the <b>exact written quote at the visit</b> before anything is booked. ' +
+          'That&rsquo;s the whole point &mdash; <b>every visitor becomes a consultation</b>, not a missed customer. Anything else I can help with?',
+        chips: defaultChips()
+      }
+    ]);
+  }
+
   /* ---------- main router ---------- */
   function route(text) {
     var t = text.toLowerCase().trim();
@@ -1004,6 +1078,7 @@
     if (S.mode === 'memberquiz') return membershipQuizStep(text);
     if (S.mode === 'budgetquiz') return budgetQuizStep(text);
     if (S.mode === 'skinquiz') return skinQuizStep(text);
+    if (S.mode === 'hydrationquiz') return hydrationQuizStep(text);
     if (S.mode === 'review' && S.step === 1) return reviewStep(text);
 
     if (has(t, 'book', 'appoint', 'schedul')) return startBooking();
@@ -1058,6 +1133,26 @@
        the exact phrase 'skin quiz' lands here. NOTE: 'skin quiz' was REMOVED
        from the glow-quiz trigger below — it was a glow alias until 2026-11-19
        and would now be dead code behind this trigger. */
+    /* 60-sec hydration quiz: trigger FIRST, before the skin-quiz,
+       budget-quiz, membership-quiz, event-quiz, prep-quiz AND glow-quiz
+       triggers — the chip value 'hydration quiz' contains 'quiz', so the glow
+       quiz's word-start 'quiz' match would otherwise hijack it (the
+       real-estate 'buy'/'buyer' bug class, 2026-10-20). ROUTER AUDIT
+       2026-12-03: NO existing router keyword matches bare 'hydration' — no
+       keyword starts with 'hydr', and the nearest lookalikes ('hour',
+       'human', 'how much') share no substring with it, so bare 'hydration',
+       'hydrated skin', 'my skin is dehydrated' and 'i need hydration' still
+       fall through to the graceful fallback, exactly as before; only the exact
+       phrase 'hydration quiz' lands here. The skin quiz's Q2 goal label
+       ('Deep hydration') is a chip label, not a router keyword — no
+       collision. Losers audited: anti-aging (blurs into glow Q1 'Fine lines
+       & wrinkles' + botox branch), laser/facial/lip/peel/botox (bare word
+       hits its own info branch; Q1 blurs into that branch + booking reasons),
+       acne (duplicates glow Q1 'Acne & breakouts' + skin Q2 'Clear
+       breakouts'), body (no body service in demo copy — weak service-fit),
+       wedding (duplicates event Q1 occasion 'Wedding'), wellness (vague;
+       blurs into membership goal 'Self-care routine' + tagline). */
+    if (has(t, 'hydration quiz')) return startHydrationQuiz();
     if (has(t, 'skin quiz')) return startSkinQuiz();
     if (has(t, 'budget quiz')) return startBudgetQuiz();
     if (has(t, 'membership quiz', 'member quiz')) return startMembershipQuiz();
