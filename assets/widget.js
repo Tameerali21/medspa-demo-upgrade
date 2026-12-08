@@ -149,7 +149,7 @@
 
   /* conversation state */
   var S = {
-    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | eventquiz | memberquiz | budgetquiz | skinquiz | hydrationquiz
+    mode: 'idle',          // idle | booking | afterhours | review | quiz | prepquiz | eventquiz | memberquiz | budgetquiz | skinquiz | hydrationquiz | giftquiz
     step: 0,
     booking: {},
     ah: {},
@@ -160,6 +160,7 @@
     budgetquiz: {},
     skinquiz: {},
     hydrationquiz: {},
+    giftquiz: {},
     lastTopic: null
   };
 
@@ -382,7 +383,8 @@
       { label: '💎 60-sec membership quiz', value: 'membership quiz' },
       { label: '💰 60-sec budget quiz', value: 'budget quiz' },
       { label: '🧴 60-sec skin-type quiz', value: 'skin quiz' },
-      { label: '💧 60-sec hydration quiz', value: 'hydration quiz' }
+      { label: '💧 60-sec hydration quiz', value: 'hydration quiz' },
+      { label: '🎁 60-sec gift-card quiz', value: 'gift card quiz' }
     ];
   }
 
@@ -1066,6 +1068,79 @@
     ]);
   }
 
+  /* ---------- 60-sec gift-card quiz (fleet eighth-quiz port, 2026-12-08) ----------
+     HONESTY (hard rule): Ava NEVER invents gift-card denominations, prices,
+     results, before/afters, outcomes, availability, guarantees, or slots
+     held — the quiz promises a personalized gift recommendation matched to
+     the visitor's OWN stated recipient + what they'd love, plus what to
+     expect at the free consultation, with an exact written quote AT THE
+     VISIT, never fabricated specifics. The recipients and gift options are
+     the visitor's answer choices, not prices quoted by Ava. */
+  var GIFT_RECIPIENTS = ['My partner', 'My best friend', 'My mom', 'Myself — treat me!'];
+  var GIFT_LOVES = ['A glow facial', 'Botox or filler', 'Laser hair removal', 'Let them choose'];
+
+  function startGiftQuiz() {
+    S.mode = 'giftquiz'; S.step = 0; S.giftquiz = {};
+    return say('<b>🎁 The 60-second gift-card quiz!</b><br><br>' +
+      'Two quick questions and I&rsquo;ll build your <b>gift profile</b> &mdash; then I&rsquo;ll put together a <b>personalized gift recommendation matched to who it&rsquo;s for and what they&rsquo;d love</b>. At your visit, you&rsquo;ll get the <b>exact written quote</b> &mdash; no guesswork, no pressure.<br><br>' +
+      '<b>First: who&rsquo;s the gift for?</b>',
+      GIFT_RECIPIENTS.map(function (c) { return { label: c }; }));
+  }
+
+  function giftQuizStep(text) {
+    var t = text.trim();
+    if (S.step === 0) {
+      S.giftquiz.giftee = canonChoice(t, GIFT_RECIPIENTS); S.step = 1;
+      return say('Lovely choice &mdash; <b>' + escapeHtml(S.giftquiz.giftee) + '</b> will adore it. 🎁<br><br><b>What would they love most?</b>',
+        GIFT_LOVES.map(function (x) { return { label: x }; }));
+    }
+    if (S.step === 1) {
+      S.giftquiz.love = canonChoice(t, GIFT_LOVES); S.step = 2;
+      return say('Noted &mdash; <b>' + escapeHtml(S.giftquiz.love) + '</b> it is. 🎁<br><br><b>What&rsquo;s your name</b> for the gift profile?');
+    }
+    if (S.step === 2) {
+      if (t.length < 2 || t.length > 40) {
+        return say('And your <b>name</b> for the gift profile?');
+      }
+      S.giftquiz.name = t; S.step = 3;
+      return say('Thanks, ' + escapeHtml(cap(t.split(' ')[0])) + '! And the best <b>number</b> to send your gift recommendation to?');
+    }
+    if (S.step === 3) {
+      var digits = t.replace(/\D/g, '');
+      if (digits.length < 7) {
+        return say('Hmm, that doesn\'t look like a complete number &mdash; mind double-checking it? <i>(digits only is fine)</i>');
+      }
+      S.giftquiz.phone = t;
+      return finishGiftQuiz();
+    }
+  }
+
+  function finishGiftQuiz() {
+    var q = S.giftquiz;
+    saveLead({
+      name: q.name,
+      phone: q.phone,
+      topic: 'Gift-card quiz — qualified lead',
+      details: 'Gift for ' + q.giftee + ' · They\'d love ' + q.love,
+      source: 'gift card quiz'
+    });
+    S.mode = 'idle'; S.step = 0; S.giftquiz = {};
+    return sayMany([
+      { html: '<b>&#9989; Quiz complete!</b> 🎁<br><br>Here&rsquo;s your gift profile:' },
+      {
+        dash: [
+          ['Gift for', q.giftee],
+          ['They\'d love', q.love]
+        ]
+      },
+      {
+        html: 'I&rsquo;ll put together a <b>personalized gift recommendation matched to who it&rsquo;s for and what they&rsquo;d love</b> and send it to your number &mdash; and at your <b>free consultation</b>, the specialist will talk you through what to expect, then give you the <b>exact written quote at the visit</b> before anything is booked. ' +
+          'That&rsquo;s the whole point &mdash; <b>every visitor becomes a consultation</b>, not a missed customer. Anything else I can help with?',
+        chips: defaultChips()
+      }
+    ]);
+  }
+
   /* ---------- main router ---------- */
   function route(text) {
     var t = text.toLowerCase().trim();
@@ -1079,6 +1154,7 @@
     if (S.mode === 'budgetquiz') return budgetQuizStep(text);
     if (S.mode === 'skinquiz') return skinQuizStep(text);
     if (S.mode === 'hydrationquiz') return hydrationQuizStep(text);
+    if (S.mode === 'giftquiz') return giftQuizStep(text);
     if (S.mode === 'review' && S.step === 1) return reviewStep(text);
 
     if (has(t, 'book', 'appoint', 'schedul')) return startBooking();
@@ -1152,6 +1228,33 @@
        breakouts'), body (no body service in demo copy — weak service-fit),
        wedding (duplicates event Q1 occasion 'Wedding'), wellness (vague;
        blurs into membership goal 'Self-care routine' + tagline). */
+    /* 60-sec gift-card quiz: trigger FIRST, before the hydration-quiz,
+       skin-quiz, budget-quiz, membership-quiz, event-quiz, prep-quiz AND
+       glow-quiz triggers — the chip value 'gift card quiz' contains 'quiz',
+       so the glow quiz's word-start 'quiz' match would otherwise hijack it
+       (the real-estate 'buy'/'buyer' bug class, 2026-10-20). Aliases 'gift
+       quiz' + 'gift-card quiz' ride the same trigger. ROUTER AUDIT
+       2026-12-08: NO existing router keyword matches bare 'gift' or 'gift
+       card' — the word appears ZERO times in widget.js, no keyword starts
+       with 'gift'/'card', so bare 'gift', 'gift card', 'gift-card', 'my gift
+       card', 'i want a gift card' and 'a gift for my mom' still fall through
+       to the graceful fallback, exactly as before; only the exact phrases
+       'gift card quiz' / 'gift quiz' / 'gift-card quiz' land here. No quiz
+       Q1/Q2 chip label, booking reason, or info branch mentions gifts, so
+       the topic blurs into nothing. Losers audited: IV/drip (blurs into
+       hydration Q2 chip 'IV hydration drip'); microneedling / chemical-peel
+       (bare word hits the skin-info branch); waxing / massage / couples
+       (no such service in demo copy — weak service-fit, same class as the
+       2026-12-03 'body' rejection); holiday / bridesmaid (blur into event
+       Q1 'Wedding'); new-client / first-visit (blur into prep Q1 'First
+       time'); self-care (blurs into membership goal 'Self-care routine');
+       hair (blurs into laser info + booking reason 'Laser hair removal');
+       spa-day / maintenance / recovery / jawline (router-clean but vague,
+       Q1/Q2 would duplicate event occasions, membership frequencies, or
+       booking reasons; gift-card wins on distinctness + service fit).
+       Re-confirmed 2026-12-03 rejections: anti-aging, laser, acne, facial,
+       lip, body, peel, botox, wedding, wellness. */
+    if (has(t, 'gift card quiz', 'gift quiz', 'gift-card quiz')) return startGiftQuiz();
     if (has(t, 'hydration quiz')) return startHydrationQuiz();
     if (has(t, 'skin quiz')) return startSkinQuiz();
     if (has(t, 'budget quiz')) return startBudgetQuiz();
